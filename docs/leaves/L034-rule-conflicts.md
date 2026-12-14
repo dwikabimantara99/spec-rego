@@ -10,5 +10,7 @@ and a set beside an object of sets — those as `conflicting rules <ref> found`,
 last rule's — and several defaults as `multiple default rules <ref> found at <place>, …`. A package pass
 reports a package declared exactly where a ground rule stands, an empty package included. A partial object
 merges with the documents under it, and differing values of one complete rule, function or object key stay
-`eval_conflict_error` at evaluation, including a rule defined twice by `:=` and a zero-arity function
-beside a complete rule.
+`eval_conflict_error` at evaluation, including a rule defined twice by `:=`. A zero-arity head (`p() := 2`)
+is read as the complete rule OPA reads it as, in either order beside `p := 1` and as a document in a dynamic
+extent; no function stands at its path, so a call of it is an undefined function, and the checks the modules
+stage's conflict guess stopped run again once the guess is set aside.

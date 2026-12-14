@@ -76,6 +76,16 @@ test('a rule inside a ground rule extent conflicts, listed per rule in ref order
   // Near twin: a partial object merges with the documents under it.
   assert.equal(run(['package test\np[k] := 1 if { k := "a" }\np.q := 2'], 'data.test.p'),
     value('data.test.p', '{"a":1,"q":2}'));
+  // A quote inside a string segment stands as itself, and `p[1]` prefixes `p[1.0].q` in the extent list.
+  conflicts(['package test\np["a\\"b"] := 1\np := 2'],
+    [`${T}rule data.test.p conflicts with:\n  rule data.test.p["a"b"] at module-0.rego:2`]);
+  conflicts(['package test\np := 1\np[1] := 1\np[1.0].q := 2'],
+    [`${T}rule data.test.p conflicts with:\n  rule data.test.p[1] at module-0.rego:3`]);
+  // In the extent list a ground segment orders before a variable one, and neither prefixes the other.
+  conflicts(['package test\np := 1\np.q[k] contains 2 if { k := "a" }\np.q[1] := 1'], [
+    `${T}rule data.test.p conflicts with:\n  rule data.test.p.q[1] at module-0.rego:4`
+    + '\n  rule data.test.p.q[k] at module-0.rego:3',
+  ]);
 });
 
 test('a function inside a dynamic extent conflicts, a document there does not', () => {
@@ -140,6 +150,10 @@ test('several defaults are their own error, naming every default', () => {
     [`${T}rule data.test.p conflicts with:\n  rule data.test.p.q at module-0.rego:4`]);
   conflicts(['package test\ndefault f(x) := 0\ndefault f(x, y) := 0\nf(x) := x'],
     [`${T}conflicting rules data.test.f found`]);
+  // The places are in file-name order: module-10 before module-2.
+  const eleven = Array.from({ length: 11 }, (_, i) => (i === 2 || i === 10
+    ? 'package test\ndefault p := 1' : `package test\nq${i} := 1`));
+  conflicts(eleven, [`${T}multiple default rules data.test.p found at module-10.rego:2, module-2.rego:2`]);
   // Near twin: one default behind a definition that gives nothing.
   assert.equal(run(['package test\ndefault p := 1\np := 3 if { input.x }'], 'data.test.p', { input: '{}' }),
     value('data.test.p', '1'));
@@ -198,6 +212,25 @@ test('differing values stay evaluation conflicts, not compile conflicts', () => 
   assert.equal(run(['package test\np contains 1\np contains 1'], 'data.test.p'), value('data.test.p', '[1]'));
 });
 
+test('a zero-arity function head is a complete rule, in either order', () => {
+  assert.deepEqual(errorsOf(['package test\np() := 2\np := 1'], 'data.test.p'),
+    ['eval_conflict_error: rule data.test.p produced conflicting values:\n  2 at module-0.rego:2\n  1 at module-0.rego:3']);
+  assert.equal(run(['package test\np() := 1\np := 1'], 'data.test.p'), value('data.test.p', '1'));
+  assert.equal(run(['package test\np() := 2'], 'data.test.p'), value('data.test.p', '2'));
+  assert.equal(run(['package test\ndefault p() := 0\np := 1'], 'data.test.p'), value('data.test.p', '1'));
+  assert.equal(run(['package test\ndefault p() := 0\np() := 1 if { input.x }'], 'data.test.p', { input: '{}' }),
+    value('data.test.p', '0'));
+  assert.equal(run(['package test\np.q() := 2'], 'data.test.p'), value('data.test.p', '{"q":2}'));
+  // A document in a dynamic extent, where a function of any arity would conflict.
+  assert.equal(run(['package test\np[k] := 1 if { k := "a" }\np.q() := 2'], 'data.test.p'),
+    value('data.test.p', '{"a":1,"q":2}'));
+  // No function stands at the path, so a call of it is an undefined function.
+  conflicts(['package test\np() := 2'], [`${T}undefined function data.test.p`], 'data.test.p()');
+  conflicts(['package test\np() := 2\nq := p()'], [`${T}undefined function data.test.p`], 'data.test.q');
+  conflicts(['package test\np() := 2\nq := p()\nr := p()'],
+    [`${T}undefined function data.test.p`, `${T}undefined function data.test.p`]);
+});
+
 test('a conflict outranks the later checks the modules stage guesses at', () => {
   conflicts(['package test\np[k] := 1 if { k := "a" }\np.q(x) := x\nr := nosuchfn(1)'],
     [`${T}rule data.test.p[k] conflicts with:\n  rule data.test.p.q at module-0.rego:3`]);
@@ -205,4 +238,14 @@ test('a conflict outranks the later checks the modules stage guesses at', () => 
     [`${T}rule data.test.p conflicts with:\n  rule data.test.p.q at module-0.rego:3`]);
   conflicts(['package test\np := 1\np contains 2\nq := data.test.q'],
     [`${T}conflicting rules data.test.p found`]);
+  // No conflict beside the zero-arity head: the checks the guess stopped report in their turn.
+  conflicts(['package test\np := 1\np() := 2\nq := nosuchfn(1)'], [`${T}undefined function nosuchfn`]);
+  conflicts(['package test\np() := 2\np := 1\nq := nosuchfn(1)'], [`${T}undefined function nosuchfn`]);
+  conflicts(['package test\np := 1\np() := 2\nq := x'], ['rego_unsafe_var_error: var x is unsafe']);
+  conflicts(['package test\np := 1\np() := 2\nq := data.test.q'],
+    ['rego_recursion_error: rule data.test.q is recursive: data.test.q -> data.test.q']);
+  conflicts(['package test\np := 1\np() := 2\nq := count(1, 2, 3)'], [`${T}count: arity mismatch`]);
+  // A refusal that is neither the guess nor a later check stands as reported.
+  conflicts(['package test\ninput := 1\np := 1\np() := 2'],
+    ['rego_compile_error: rules must not shadow input (use a different rule name)']);
 });
